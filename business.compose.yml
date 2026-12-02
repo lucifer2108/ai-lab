@@ -1,0 +1,321 @@
+name: assistos-ai-business
+
+x-mautic-environment: &mautic-environment
+  MAUTIC_DB_HOST: mautic-db
+  MAUTIC_DB_PORT: "3306"
+  MAUTIC_DB_DATABASE: mautic
+  MAUTIC_DB_USER: mautic
+  MAUTIC_DB_PASSWORD: ${MAUTIC_DB_PASSWORD:?Set MAUTIC_DB_PASSWORD in ai-lab/.env}
+  MAUTIC_MESSENGER_DSN_EMAIL: doctrine://default
+  MAUTIC_MESSENGER_DSN_HIT: doctrine://default
+
+services:
+  mautic-db:
+    image: mysql:lts
+    profiles: ["marketing"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MAUTIC_DB_ROOT_PASSWORD:?Set MAUTIC_DB_ROOT_PASSWORD in ai-lab/.env}
+      MYSQL_DATABASE: mautic
+      MYSQL_USER: mautic
+      MYSQL_PASSWORD: ${MAUTIC_DB_PASSWORD:?Set MAUTIC_DB_PASSWORD in ai-lab/.env}
+    volumes:
+      - mautic_db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin --user=$$MYSQL_USER --password=$$MYSQL_PASSWORD ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  mautic:
+    image: mautic/mautic:latest
+    profiles: ["marketing"]
+    environment:
+      <<: *mautic-environment
+      DOCKER_MAUTIC_LOAD_TEST_DATA: "0"
+    ports:
+      - "127.0.0.1:18081:80"
+    volumes:
+      - mautic_config:/var/www/html/config
+      - mautic_logs:/var/www/html/var/logs
+      - mautic_files:/var/www/html/docroot/media/files
+      - mautic_images:/var/www/html/docroot/media/images
+    depends_on:
+      mautic-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  mautic-cron:
+    image: mautic/mautic:latest
+    profiles: ["marketing"]
+    environment:
+      <<: *mautic-environment
+      DOCKER_MAUTIC_ROLE: mautic_cron
+    volumes:
+      - mautic_config:/var/www/html/config
+      - mautic_logs:/var/www/html/var/logs
+      - mautic_files:/var/www/html/docroot/media/files
+      - mautic_images:/var/www/html/docroot/media/images
+    depends_on:
+      mautic:
+        condition: service_started
+    restart: unless-stopped
+
+  mautic-worker:
+    image: mautic/mautic:latest
+    profiles: ["marketing"]
+    environment:
+      <<: *mautic-environment
+      DOCKER_MAUTIC_ROLE: mautic_worker
+    volumes:
+      - mautic_config:/var/www/html/config
+      - mautic_logs:/var/www/html/var/logs
+      - mautic_files:/var/www/html/docroot/media/files
+      - mautic_images:/var/www/html/docroot/media/images
+    depends_on:
+      mautic:
+        condition: service_started
+    restart: unless-stopped
+
+  matomo-db:
+    image: mariadb:11.4
+    profiles: ["analytics"]
+    environment:
+      MARIADB_DATABASE: matomo
+      MARIADB_USER: matomo
+      MARIADB_PASSWORD: ${MATOMO_DB_PASSWORD:?Set MATOMO_DB_PASSWORD in ai-lab/.env}
+      MARIADB_ROOT_PASSWORD: ${MATOMO_DB_ROOT_PASSWORD:?Set MATOMO_DB_ROOT_PASSWORD in ai-lab/.env}
+    volumes:
+      - matomo_db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  matomo:
+    image: matomo:5-apache
+    profiles: ["analytics"]
+    environment:
+      MATOMO_DATABASE_ADAPTER: mysql
+      MATOMO_DATABASE_DBNAME: matomo
+      MATOMO_DATABASE_HOST: matomo-db
+      MATOMO_DATABASE_PASSWORD: ${MATOMO_DB_PASSWORD:?Set MATOMO_DB_PASSWORD in ai-lab/.env}
+      MATOMO_DATABASE_TABLES_PREFIX: matomo_
+      MATOMO_DATABASE_USERNAME: matomo
+    ports:
+      - "127.0.0.1:18082:80"
+    volumes:
+      - matomo_data:/var/www/html
+    depends_on:
+      matomo-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  wordpress-db:
+    image: mariadb:11.4
+    profiles: ["commerce"]
+    environment:
+      MARIADB_DATABASE: wordpress
+      MARIADB_USER: wordpress
+      MARIADB_PASSWORD: ${WORDPRESS_DB_PASSWORD:?Set WORDPRESS_DB_PASSWORD in ai-lab/.env}
+      MARIADB_ROOT_PASSWORD: ${WORDPRESS_DB_ROOT_PASSWORD:?Set WORDPRESS_DB_ROOT_PASSWORD in ai-lab/.env}
+    volumes:
+      - wordpress_db:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  wordpress:
+    image: wordpress:latest
+    profiles: ["commerce"]
+    environment:
+      WORDPRESS_DB_HOST: wordpress-db:3306
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: ${WORDPRESS_DB_PASSWORD:?Set WORDPRESS_DB_PASSWORD in ai-lab/.env}
+      WORDPRESS_DB_NAME: wordpress
+    ports:
+      - "127.0.0.1:18083:80"
+    volumes:
+      - wordpress_data:/var/www/html
+    depends_on:
+      wordpress-db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  wordpress-setup:
+    image: wordpress:cli
+    profiles: ["commerce"]
+    user: "0:0"
+    entrypoint: ["sh", "-c"]
+    command:
+      - >-
+        until wp db check --allow-root >/dev/null 2>&1; do sleep 2; done;
+        mkdir -p wp-content/uploads;
+        if ! wp core is-installed --allow-root; then wp core install --url="$$WORDPRESS_SITE_URL" --title="ASSIST OS Store" --admin_user="$$WORDPRESS_ADMIN_USER" --admin_password="$$WORDPRESS_ADMIN_PASSWORD" --admin_email="$$WORDPRESS_ADMIN_EMAIL" --skip-email --allow-root; fi;
+        wp core update --allow-root;
+        wp core update-db --allow-root;
+        wp user update "$$WORDPRESS_ADMIN_USER" --user_pass="$$WORDPRESS_ADMIN_PASSWORD" --skip-email --allow-root;
+        if ! wp plugin is-active woocommerce --allow-root; then wp plugin install woocommerce --activate --allow-root; fi;
+        chown -R 33:33 /var/www/html
+    environment:
+      WORDPRESS_DB_HOST: wordpress-db:3306
+      WORDPRESS_DB_USER: wordpress
+      WORDPRESS_DB_PASSWORD: ${WORDPRESS_DB_PASSWORD:?Set WORDPRESS_DB_PASSWORD in ai-lab/.env}
+      WORDPRESS_DB_NAME: wordpress
+      WORDPRESS_SITE_URL: http://127.0.0.1:18083
+      WORDPRESS_ADMIN_USER: assistadmin
+      WORDPRESS_ADMIN_PASSWORD: ${WORDPRESS_ADMIN_PASSWORD:?Set WORDPRESS_ADMIN_PASSWORD in ai-lab/.env}
+      WORDPRESS_ADMIN_EMAIL: ai-lab-admin@example.invalid
+    volumes:
+      - wordpress_data:/var/www/html
+    depends_on:
+      wordpress:
+        condition: service_started
+    restart: "no"
+
+  medusa-db:
+    image: postgres:16-alpine
+    profiles: ["medusa"]
+    environment:
+      POSTGRES_DB: medusa
+      POSTGRES_USER: medusa
+      POSTGRES_PASSWORD: ${MEDUSA_DB_PASSWORD:?Set MEDUSA_DB_PASSWORD in ai-lab/.env}
+    ports:
+      - "127.0.0.1:15432:5432"
+    volumes:
+      - medusa_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  postiz-postgres:
+    image: postgres:17-alpine
+    profiles: ["social"]
+    environment:
+      POSTGRES_PASSWORD: ${POSTIZ_DB_PASSWORD:?Set POSTIZ_DB_PASSWORD in ai-lab/.env}
+      POSTGRES_USER: postiz-user
+      POSTGRES_DB: postiz-db-local
+    volumes:
+      - postiz_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  postiz-redis:
+    image: redis:7.2
+    profiles: ["social"]
+    volumes:
+      - postiz_redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  temporal-elasticsearch:
+    image: elasticsearch:7.17.27
+    profiles: ["social"]
+    environment:
+      discovery.type: single-node
+      ES_JAVA_OPTS: "-Xms256m -Xmx256m"
+      xpack.security.enabled: "false"
+      cluster.routing.allocation.disk.threshold_enabled: "true"
+      cluster.routing.allocation.disk.watermark.low: 512mb
+      cluster.routing.allocation.disk.watermark.high: 256mb
+      cluster.routing.allocation.disk.watermark.flood_stage: 128mb
+    volumes:
+      - temporal_es:/usr/share/elasticsearch/data
+    restart: unless-stopped
+
+  temporal-postgresql:
+    image: postgres:16
+    profiles: ["social"]
+    environment:
+      POSTGRES_PASSWORD: ${TEMPORAL_DB_PASSWORD:?Set TEMPORAL_DB_PASSWORD in ai-lab/.env}
+      POSTGRES_USER: temporal
+      POSTGRES_DB: temporal
+    volumes:
+      - temporal_db:/var/lib/postgresql/data
+    restart: unless-stopped
+
+  temporal:
+    image: temporalio/auto-setup:1.28.1
+    profiles: ["social"]
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: ${TEMPORAL_DB_PASSWORD:?Set TEMPORAL_DB_PASSWORD in ai-lab/.env}
+      POSTGRES_SEEDS: temporal-postgresql
+      DYNAMIC_CONFIG_FILE_PATH: config/dynamicconfig/development-sql.yaml
+      ENABLE_ES: "true"
+      ES_SEEDS: temporal-elasticsearch
+      ES_VERSION: v7
+      TEMPORAL_NAMESPACE: default
+    volumes:
+      - ./postiz/dynamicconfig:/etc/temporal/config/dynamicconfig:ro
+    depends_on:
+      - temporal-postgresql
+      - temporal-elasticsearch
+    restart: unless-stopped
+
+  postiz:
+    image: ghcr.io/gitroomhq/postiz-app:latest
+    profiles: ["social"]
+    environment:
+      MAIN_URL: http://127.0.0.1:14007
+      FRONTEND_URL: http://127.0.0.1:14007
+      NEXT_PUBLIC_BACKEND_URL: http://127.0.0.1:14007/api
+      BACKEND_INTERNAL_URL: http://localhost:3000
+      JWT_SECRET: ${POSTIZ_JWT_SECRET:?Set POSTIZ_JWT_SECRET in ai-lab/.env}
+      DATABASE_URL: postgresql://postiz-user:${POSTIZ_DB_PASSWORD:?Set POSTIZ_DB_PASSWORD in ai-lab/.env}@postiz-postgres:5432/postiz-db-local
+      REDIS_URL: redis://postiz-redis:6379
+      TEMPORAL_ADDRESS: temporal:7233
+      IS_GENERAL: "true"
+      DISABLE_REGISTRATION: "false"
+      STORAGE_PROVIDER: local
+      UPLOAD_DIRECTORY: /uploads
+      NEXT_PUBLIC_UPLOAD_DIRECTORY: /uploads
+    ports:
+      - "127.0.0.1:14007:5000"
+    volumes:
+      - postiz_config:/config
+      - postiz_uploads:/uploads
+    depends_on:
+      postiz-postgres:
+        condition: service_healthy
+      postiz-redis:
+        condition: service_healthy
+      temporal:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  mautic_db:
+  mautic_config:
+  mautic_logs:
+  mautic_files:
+  mautic_images:
+  matomo_db:
+  matomo_data:
+  wordpress_db:
+  wordpress_data:
+  medusa_db:
+  postiz_db:
+  postiz_redis:
+  postiz_config:
+  postiz_uploads:
+  temporal_db:
+  temporal_es:

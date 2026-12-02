@@ -1,0 +1,6 @@
+browser-use
+crawl4ai
+openai-whisper
+playwright
+pyautogui
+scrapy

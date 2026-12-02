@@ -1,0 +1,37 @@
+services:
+  dashboard:
+    image: ghcr.io/gethomepage/homepage:latest
+    profiles: ["dashboard"]
+    environment:
+      HOMEPAGE_ALLOWED_HOSTS: 127.0.0.1:8088,localhost:8088
+    ports:
+      - "127.0.0.1:8088:3000"
+    volumes:
+      - ./homepage:/app/config
+    restart: unless-stopped
+
+  browser:
+    image: browserless/chrome:latest
+    profiles: ["research"]
+    environment:
+      TOKEN: ${BROWSERLESS_TOKEN:?Set BROWSERLESS_TOKEN in .env}
+      MAX_CONCURRENT_SESSIONS: 2
+    ports:
+      - "127.0.0.1:3333:3000"
+    restart: unless-stopped
+
+  changedetection:
+    image: dgtlmoon/changedetection.io:latest
+    profiles: ["research"]
+    environment:
+      PLAYWRIGHT_DRIVER_URL: ws://browser:3000?token=${BROWSERLESS_TOKEN}
+    ports:
+      - "127.0.0.1:5000:5000"
+    volumes:
+      - changedetection_data:/datastore
+    depends_on:
+      - browser
+    restart: unless-stopped
+
+volumes:
+  changedetection_data:

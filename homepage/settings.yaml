@@ -1,0 +1,17 @@
+title: ASSIST OS · AI Lab
+theme: dark
+color: slate
+headerStyle: clean
+layout:
+  AI & Workflows:
+    style: row
+    columns: 3
+  Research:
+    style: row
+    columns: 1
+  Business Apps:
+    style: row
+    columns: 4
+  Medusa Store:
+    style: row
+    columns: 2
