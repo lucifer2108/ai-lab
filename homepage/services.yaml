@@ -1,6 +1,6 @@
 - AI & Workflows:
     - Open WebUI:
-        href: http://127.0.0.1:3001
+        href: http://127.0.0.1:3003
         description: Chat with locally hosted models
     - n8n:
         href: http://127.0.0.1:5678
@@ -25,10 +25,10 @@
         href: http://127.0.0.1:14007
         description: Social publishing · social profile
 
-- Medusa Store:
+- RYAAG Commerce:
     - Storefront:
-        href: http://127.0.0.1:8000
-        description: Start the Medusa storefront dev server
-    - Medusa Admin:
+        href: http://127.0.0.1:3004
+        description: RYAAG storefront
+    - RYAAG Admin:
         href: http://127.0.0.1:9000/app
-        description: Start the Medusa backend dev server
+        description: RYAAG commerce administration
